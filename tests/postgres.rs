@@ -56,3 +56,43 @@ fn budget_is_not_a_proof() {
     assert!(matches!(report.status, Status::BudgetExhausted));
     assert!(report.difference.is_none());
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn nullable_not_in_differs_from_not_exists_and_replays() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.schema = "CREATE TABLE exclusions (blocked_id integer);".into();
+    exp.left = "SELECT 1 WHERE 1 NOT IN (SELECT blocked_id FROM exclusions)".into();
+    exp.right = "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM exclusions WHERE blocked_id = 1)".into();
+    exp.domain = serde_json::from_str(
+        r#"{"tables":[{"name":"exclusions","columns":["blocked_id"],"candidates":[{"blocked_id":1},{"blocked_id":null}]}]}"#,
+    )
+    .unwrap();
+    exp.max_rows = 1;
+
+    let report = engine.verify(&exp).unwrap();
+    assert!(matches!(report.status, Status::Counterexample));
+    assert_eq!(report.attempted, 3);
+    let difference = report.difference.unwrap();
+    assert_eq!(difference.world.len(), 1);
+    assert_eq!(difference.world[0].row, 1);
+    assert!(difference.left.rows.is_empty());
+    assert_eq!(difference.right.rows, vec![vec![Some("1".into())]]);
+    let witness = Witness::new(exp, difference);
+    assert!(witness.replay(&mut engine).unwrap());
+}
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn finishing_at_exactly_the_case_budget_is_not_truncation() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.right = exp.left.clone();
+    exp.max_rows = 1;
+    exp.max_cases = 3; // empty world plus the two singleton candidates
+    let report = engine.verify(&exp).unwrap();
+    assert!(matches!(report.status, Status::ExhaustedFiniteDomain));
+    assert_eq!(report.attempted, exp.max_cases);
+    assert_eq!(report.valid, exp.max_cases);
+}
