@@ -12,7 +12,7 @@ QVERSE is an experimental SQL reliability engine for evidence-driven query verif
 - Emit versioned counterexample files and replay the exact observations.
 - Distinguish an exhausted finite domain from an exhausted search budget.
 
-Implementation is unvalidated until the build and PostgreSQL integration tests have been run.
+The baseline has been exercised locally against disposable PostgreSQL 16.2. See the tests and backlog for coverage and remaining limits.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ PowerShell users set the variable with:
 $env:QVERSE_DSN = 'postgresql://qverse:qverse_local@127.0.0.1:55432/qverse_test'
 ```
 
-The fixture compares SELECT DISTINCT customer_id with SELECT customer_id. Expected counterexample: two rows with customer_id 101; the original returns one row, the rewrite returns two. This is an expected result, not a recorded test run.
+The fixture compares SELECT DISTINCT customer_id with SELECT customer_id. The CLI integration test verifies the counterexample: the original returns one row for the duplicated customer ID, while the rewrite returns two. It also checks that replay reproduces the result and that an existing witness is not overwritten.
 
 ```sh
 cargo run -- --disposable-db replay distinct.qwitness
@@ -80,6 +80,7 @@ The second command requires a running disposable database and QVERSE_DSN.
 - [Verification contract](docs/semantics.md)
 - [Security boundary](SECURITY.md)
 - [Research roadmap](docs/roadmap.md)
+- [Engineering backlog](docs/engineering-backlog.md)
 
 Finite testing does not establish general equivalence. Inputs must be deterministic and trusted; this is not an SQL sandbox. Constraint discovery, symbolic verification, automated repair and performance envelopes are research milestones, not shipped features.
 

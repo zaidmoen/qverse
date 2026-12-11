@@ -1,0 +1,25 @@
+# Engineering backlog
+
+Use [the roadmap](roadmap.md) for research milestones and this page to resume work.
+Record reproducible evidence, not projected results. A green finite test is not a
+proof of equivalence.
+
+| Next | Acceptance evidence |
+| --- | --- |
+| Confirm hosted PostgreSQL workflow | Local baseline passed on PostgreSQL 16.2; check for a green GitHub Actions run separately. |
+| Stabilize the observation model | Specify a policy for type identity, text normalization and ordered vs. unordered results; cover each accepted change with PostgreSQL fixtures. |
+| Stream result observations with explicit limits | Bound row and byte intake before buffering entire results; exceeding a limit is inconclusive, never a match or mismatch. |
+| Define a first typed IR fragment | Start with a single-table selection/projection with bags and NULL; return unsupported for other queries; cross-check against PostgreSQL. |
+| Compare generation strategies | Use a checked-in experiment manifest, identical bounds, and published seeds; report valid cases, time to first witness and negative results. |
+
+## Evidence anchors
+
+- PostgreSQL [subquery expressions](https://www.postgresql.org/docs/16/functions-subquery.html)
+  define the NULL-sensitive behavior of `NOT IN`. The integration regression
+  contrasts it with the corresponding `NOT EXISTS` rewrite on a nullable domain.
+- The exact-budget regression distinguishes finishing the finite search on the
+  last allowed case from stopping while unvisited cases remain.
+
+## Verified baseline
+
+2026-12-11: Rust 1.100.1, disposable PostgreSQL 16.2; seven Rust unit tests and six PostgreSQL integration tests passed. The CLI regression exercises witness creation, exact replay, and refusal to overwrite existing evidence. This is bounded test evidence, not a universal equivalence result.
