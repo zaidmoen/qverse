@@ -1,0 +1,12 @@
+{
+  "tables": [
+    {
+      "name": "orders",
+      "columns": ["customer_id"],
+      "candidates": [
+        {"customer_id": 101},
+        {"customer_id": 202}
+      ]
+    }
+  ]
+}
