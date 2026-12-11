@@ -1,0 +1,87 @@
+use anyhow::{ensure, Context, Result};
+use clap::{Parser, Subcommand};
+use qverse::{engine::{Experiment, PostgresEngine, Status}, model::Domain, witness::Witness};
+use std::{fs, path::{Path, PathBuf}, process::ExitCode};
+
+#[derive(Parser)]
+#[command(version, about = "Bounded SQL differential verification")]
+struct Cli {
+    #[arg(long, env = "QVERSE_DSN", hide_env_values = true, global = true)]
+    dsn: String,
+    /// Confirm the database is disposable and the input SQL is trusted.
+    #[arg(long, global = true)]
+    disposable_db: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Verify {
+        left: PathBuf,
+        right: PathBuf,
+        #[arg(long)]
+        schema: PathBuf,
+        #[arg(long)]
+        domain: PathBuf,
+        #[arg(long, default_value_t = 4)]
+        max_rows: usize,
+        #[arg(long, default_value_t = 1000)]
+        max_cases: usize,
+        #[arg(long, default_value_t = 2000)]
+        timeout_ms: u64,
+        #[arg(long, default_value = "failure.qwitness")]
+        witness: PathBuf,
+    },
+    Replay { witness: PathBuf },
+}
+
+fn read(path: &Path) -> Result<String> {
+    fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
+}
+
+fn run(cli: Cli) -> Result<u8> {
+    ensure!(cli.disposable_db, "refusing to run without --disposable-db; never connect to production");
+    match cli.command {
+        Command::Verify { left, right, schema, domain, max_rows, max_cases, timeout_ms, witness } => {
+            let exp = Experiment {
+                schema: read(&schema)?, left: read(&left)?, right: read(&right)?,
+                domain: serde_json::from_str::<Domain>(&read(&domain)?)?,
+                max_rows, max_cases, timeout_ms,
+            };
+            exp.validate()?;
+            let mut engine = PostgresEngine::connect(&cli.dsn)?;
+            let report = engine.verify(&exp)?;
+            if let Some(diff) = report.difference.clone() {
+                // Never overwrite existing evidence without a deliberate user action.
+                let file = fs::OpenOptions::new().create_new(true).write(true).open(&witness)
+                    .with_context(|| format!("create {}", witness.display()))?;
+                serde_json::to_writer_pretty(file, &Witness::new(exp, diff))?;
+                eprintln!("Witness written to {}", witness.display());
+            }
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(match report.status {
+                Status::Counterexample => 1,
+                Status::ExhaustedFiniteDomain => 0,
+                Status::BudgetExhausted | Status::NoValidWorld => 2,
+            })
+        }
+        Command::Replay { witness } => {
+            let witness: Witness = serde_json::from_str(&read(&witness)?)?;
+            let mut engine = PostgresEngine::connect(&cli.dsn)?;
+            let reproduced = witness.replay(&mut engine)?;
+            println!("{}", serde_json::json!({"reproduced": reproduced}));
+            Ok(if reproduced { 0 } else { 2 })
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("QVERSE inconclusive: {e:#}");
+            ExitCode::from(3)
+        }
+    }
+}
