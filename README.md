@@ -2,8 +2,84 @@
 
 **Prove correctness. Discover failures. Verify repairs.**
 
-QVERSE is an experimental SQL reliability engine. Its first milestone is bounded, reproducible differential testing of PostgreSQL queries against generated database states.
+QVERSE is an experimental SQL reliability engine for evidence-driven query verification. The current milestone is bounded differential testing against PostgreSQL, not a formal equivalence prover.
 
-The intended research direction is automatic discovery of the conditions under which SQL rewrites remain correct. No formal equivalence proof, performance claim, or general SQL support is claimed at this stage.
+## Prototype capabilities
 
-Development takes place on feature branches.
+- Enumerate finite candidate database states in nondecreasing row-count order.
+- Preserve SQL NULLs, result multiplicity and positional columns in comparisons.
+- Let PostgreSQL enforce fixture integrity constraints.
+- Emit versioned counterexample files and replay the exact observations.
+- Distinguish an exhausted finite domain from an exhausted search budget.
+
+Implementation is unvalidated until the build and PostgreSQL integration tests have been run.
+
+## Quick start
+
+Requires a Rust toolchain and Docker Compose. Use only trusted SQL on a disposable local instance.
+
+```sh
+docker compose up -d --wait
+export QVERSE_DSN='postgresql://qverse:qverse_local@127.0.0.1:55432/qverse_test'
+cargo run -- --disposable-db verify examples/distinct/left.sql examples/distinct/right.sql --schema examples/distinct/schema.sql --domain examples/distinct/domain.json --max-rows 2 --witness distinct.qwitness
+```
+
+PowerShell users set the variable with:
+
+```powershell
+$env:QVERSE_DSN = 'postgresql://qverse:qverse_local@127.0.0.1:55432/qverse_test'
+```
+
+The fixture compares SELECT DISTINCT customer_id with SELECT customer_id. Expected counterexample: two rows with customer_id 101; the original returns one row, the rewrite returns two. This is an expected result, not a recorded test run.
+
+```sh
+cargo run -- --disposable-db replay distinct.qwitness
+docker compose down -v
+```
+
+Witness output must not already exist. Choose a fresh path for another run.
+
+## Exit codes
+
+| Code | Verify | Replay |
+| --- | --- | --- |
+| 0 | Finite domain exhausted without difference | Exact witness reproduced |
+| 1 | Concrete counterexample | — |
+| 2 | Budget exhausted or no valid world | Witness not reproduced |
+| 3 | Input or execution failure | Input or execution failure |
+
+CLI argument parser errors also use exit code 2. Read the structured result or diagnostic.
+
+## Architecture
+
+```text
+SQL + trusted DDL + finite candidate domain
+                  |
+           validation gate
+                  |
+         lazy multiset search
+                  |
+     disposable PostgreSQL fixtures
+                  |
+       typed positional bag comparison
+                  |
+      report + replayable .qwitness
+```
+
+## Tests
+
+```sh
+cargo test
+cargo test --test postgres -- --ignored
+```
+
+The second command requires a running disposable database and QVERSE_DSN.
+
+## Design and safety
+
+- [Verification contract](docs/semantics.md)
+- [Security boundary](SECURITY.md)
+- [Research roadmap](docs/roadmap.md)
+
+Finite testing does not establish general equivalence. Inputs must be deterministic and trusted; this is not an SQL sandbox. Constraint discovery, symbolic verification, automated repair and performance envelopes are research milestones, not shipped features.
+
