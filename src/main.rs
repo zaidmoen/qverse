@@ -7,7 +7,7 @@ use std::{fs, path::{Path, PathBuf}, process::ExitCode};
 #[command(version, about = "Bounded SQL differential verification")]
 struct Cli {
     #[arg(long, env = "QVERSE_DSN", hide_env_values = true, global = true)]
-    dsn: String,
+    dsn: Option<String>,
     /// Confirm the database is disposable and the input SQL is trusted.
     #[arg(long, global = true)]
     disposable_db: bool,
@@ -42,6 +42,7 @@ fn read(path: &Path) -> Result<String> {
 
 fn run(cli: Cli) -> Result<u8> {
     ensure!(cli.disposable_db, "refusing to run without --disposable-db; never connect to production");
+    let dsn = cli.dsn.as_deref().context("set QVERSE_DSN or provide --dsn")?;
     match cli.command {
         Command::Verify { left, right, schema, domain, max_rows, max_cases, timeout_ms, witness } => {
             let exp = Experiment {
@@ -50,7 +51,7 @@ fn run(cli: Cli) -> Result<u8> {
                 max_rows, max_cases, timeout_ms,
             };
             exp.validate()?;
-            let mut engine = PostgresEngine::connect(&cli.dsn)?;
+            let mut engine = PostgresEngine::connect(dsn)?;
             let report = engine.verify(&exp)?;
             if let Some(diff) = report.difference.clone() {
                 // Never overwrite existing evidence without a deliberate user action.
@@ -68,7 +69,7 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Command::Replay { witness } => {
             let witness: Witness = serde_json::from_str(&read(&witness)?)?;
-            let mut engine = PostgresEngine::connect(&cli.dsn)?;
+            let mut engine = PostgresEngine::connect(dsn)?;
             let reproduced = witness.replay(&mut engine)?;
             println!("{}", serde_json::json!({"reproduced": reproduced}));
             Ok(if reproduced { 0 } else { 2 })
