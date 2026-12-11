@@ -1,0 +1,31 @@
+# Verification contract (v0.1 prototype)
+
+QVERSE tests two trusted, deterministic, parameter-free PostgreSQL queries using a finite user-supplied candidate domain. It does not prove general SQL equivalence.
+
+## Candidate worlds
+
+Each table declares an ordered list of complete candidate rows. The search enumerates multisets of these rows, with replacement, in nondecreasing total row count. The empty world is included. The bounds are total rows across all tables and attempted worlds, including rejected fixtures.
+
+A fresh schema is created per attempted world. PostgreSQL enforces integrity constraints; insertion/commit errors in SQLSTATE class 23 reject the world. All other errors terminate the experiment as inconclusive. Declare parent tables before children; cyclic or order-dependent constraints require suitable deferrable DDL. This is not complete coverage of arbitrary valid relational states.
+
+A first discovered counterexample is row-count-minimal within the enumerated, successfully comparable domain under these insertion rules. This is not a global minimality proof.
+
+## Observations
+
+Both queries execute within one read-only repeatable-read transaction. Comparison uses sorted multisets of positional PostgreSQL text-protocol cells, preserves NULL and duplicate rows, and includes PostgreSQL column type names. Column aliases and row order are ignored. Type names and text representation are deliberately conservative approximations, not a formal SQL value equivalence relation. Some semantically equal values can have different text representations; output ordering and aliases are not tested.
+
+Exclude volatile or nondeterministic queries, session-mutating functions, external side effects, non-deterministic LIMIT/OFFSET, and order-dependent aggregates without deterministic ordering. A parser gate and read-only transaction are not a sandbox. Query execution errors are inconclusive, not counterexamples. The row cap is checked after the driver collects protocol messages, not a hard memory limit.
+
+## Results
+
+- counterexample: a concrete difference in the declared observation model
+- exhausted_finite_domain: no differences in the finite enumerated domain
+- budget_exhausted: incomplete search
+- no_valid_world: no successfully comparable fixture
+- process exit 3: inconclusive execution or input error
+
+Only the first state is evidence of a mismatch. None of the non-counterexample states proves universal equivalence.
+
+## Witnesses
+
+Version 1 records the experiment, selected rows and both observed results. Replay reconstructs the world and requires the same difference. Database version, collation, extensions and other environment details must be controlled externally; cross-version reproducibility is not guaranteed. Witness files may contain sensitive candidate data or SQL; inspect before sharing.
