@@ -80,6 +80,7 @@ The second command requires a running disposable database and QVERSE_DSN.
 - [Verification contract](docs/semantics.md)
 - [Security boundary](SECURITY.md)
 - [Research roadmap](docs/roadmap.md)
+- [Engineering backlog](docs/engineering-backlog.md)
 
 Finite testing does not establish general equivalence. Inputs must be deterministic and trusted; this is not an SQL sandbox. Constraint discovery, symbolic verification, automated repair and performance envelopes are research milestones, not shipped features.
 
