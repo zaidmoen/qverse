@@ -96,3 +96,43 @@ fn finishing_at_exactly_the_case_budget_is_not_truncation() {
     assert_eq!(report.attempted, exp.max_cases);
     assert_eq!(report.valid, exp.max_cases);
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn cli_writes_and_replays_a_witness_with_documented_exit_codes() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_qverse");
+    let path = env::temp_dir().join(format!("qverse-test-{}.qwitness", uuid::Uuid::new_v4()));
+    let run_verify = || {
+        Command::new(bin)
+            .args([
+                "--disposable-db", "verify", "examples/distinct/left.sql",
+                "examples/distinct/right.sql", "--schema", "examples/distinct/schema.sql",
+                "--domain", "examples/distinct/domain.json", "--max-rows", "2", "--witness",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+
+    let verified = run_verify();
+    let initial = std::fs::read(&path);
+    let replay = Command::new(bin)
+        .args(["--disposable-db", "replay"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let collision = run_verify();
+    let after_collision = std::fs::read(&path);
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(verified.status.code(), Some(1), "{verified:?}");
+    let report: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(report["status"], "counterexample");
+    assert_eq!(replay.status.code(), Some(0), "{replay:?}");
+    let replay_report: serde_json::Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(replay_report["reproduced"], true);
+    assert_eq!(collision.status.code(), Some(3), "{collision:?}");
+    assert_eq!(initial.unwrap(), after_collision.unwrap());
+}
