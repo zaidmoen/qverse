@@ -1,0 +1,38 @@
+name: Verify QVERSE
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: Rust and PostgreSQL 16
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qverse
+          POSTGRES_PASSWORD: qverse_ci_only
+          POSTGRES_DB: qverse_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U qverse -d qverse_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Rust stable
+        run: rustup default stable
+      - name: Run Rust tests
+        run: cargo test --locked --all-targets
+      - name: Exercise the verifier on disposable PostgreSQL
+        env:
+          QVERSE_DSN: postgresql://qverse:qverse_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/qverse_test
+        run: cargo test --locked --test postgres -- --ignored
