@@ -54,6 +54,8 @@ fn budget_is_not_a_proof() {
     exp.max_cases = 1;
     let report = engine.verify(&exp).unwrap();
     assert!(matches!(report.status, Status::BudgetExhausted));
+    assert_eq!(report.plan.total_worlds, 6);
+    assert!(!report.plan.budget_covers_domain);
     assert!(report.difference.is_none());
 }
 
@@ -94,6 +96,8 @@ fn finishing_at_exactly_the_case_budget_is_not_truncation() {
     let report = engine.verify(&exp).unwrap();
     assert!(matches!(report.status, Status::ExhaustedFiniteDomain));
     assert_eq!(report.attempted, exp.max_cases);
+    assert_eq!(report.plan.total_worlds, 3);
+    assert!(report.plan.budget_covers_domain);
     assert_eq!(report.valid, exp.max_cases);
 }
 
