@@ -6,6 +6,15 @@ QVERSE tests two trusted, deterministic, parameter-free PostgreSQL queries using
 
 Each table declares an ordered list of complete candidate rows. The search enumerates multisets of these rows, with replacement, in nondecreasing total row count. The empty world is included. The bounds are total rows across all tables and attempted worlds, including rejected fixtures.
 
+The CLI's `plan` command counts indexed candidates without reading SQL or
+connecting to PostgreSQL. For `n` candidate positions and a total row bound
+`r`, the world count is `C(n + r, r)`: add a slack bucket for unused rows
+and apply [combinations with repetition](https://courses.csail.mit.edu/6.042/past-devel/archive/spring00/archive/lectures/L16.pdf#page=14).
+The count includes duplicate candidate positions and constraint-rejected worlds;
+it is not a count of distinct valid databases. `verify` includes the same
+plan in its report. A covering budget means every world could be attempted,
+not that the run finished or that the queries are generally equivalent.
+
 A fresh schema is created per attempted world. PostgreSQL enforces integrity constraints; insertion/commit errors in SQLSTATE class 23 reject the world. All other errors terminate the experiment as inconclusive. Declare parent tables before children; cyclic or order-dependent constraints require suitable deferrable DDL. This is not complete coverage of arbitrary valid relational states.
 
 A first discovered counterexample is row-count-minimal within the enumerated, successfully comparable domain under these insertion rules. This is not a global minimality proof.

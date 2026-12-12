@@ -16,6 +16,14 @@ The baseline has been exercised locally against disposable PostgreSQL 16.2. See 
 
 ## Quick start
 
+Preview the search size before starting a database:
+```sh
+cargo run --locked -- plan --domain examples/distinct/domain.json --max-rows 2 --max-cases 5
+```
+
+This domain has six candidate worlds; a five-case budget cannot cover all six.
+The count includes the empty world and worlds that PostgreSQL might reject.
+
 Requires a Rust toolchain and Docker Compose. Use only trusted SQL on a disposable local instance.
 
 ```sh

@@ -23,3 +23,7 @@ proof of equivalence.
 ## Verified baseline
 
 2026-12-11: Rust 1.100.1, disposable PostgreSQL 16.2; seven Rust unit tests and six PostgreSQL integration tests passed. The CLI regression exercises witness creation, exact replay, and refusal to overwrite existing evidence. This is bounded test evidence, not a universal equivalence result.
+
+## Finite search preflight
+
+Report indexed search-space size and whether the configured budget covers it before opening PostgreSQL. This makes bounds visible without changing enumeration order, witnesses, or the meaning of verification outcomes.
