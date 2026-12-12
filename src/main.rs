@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use qverse::{engine::{Experiment, PostgresEngine, Status}, model::Domain, witness::Witness};
+use qverse::{engine::{Experiment, PostgresEngine, SearchPlan, Status}, model::Domain, witness::Witness};
 use std::{fs, path::{Path, PathBuf}, process::ExitCode};
 
 #[derive(Parser)]
@@ -17,6 +17,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Count indexed candidate worlds without connecting to a database.
+    Plan {
+        #[arg(long)]
+        domain: PathBuf,
+        #[arg(long, default_value_t = 4)]
+        max_rows: usize,
+        #[arg(long, default_value_t = 1000)]
+        max_cases: usize,
+    },
     Verify {
         left: PathBuf,
         right: PathBuf,
@@ -41,9 +50,16 @@ fn read(path: &Path) -> Result<String> {
 }
 
 fn run(cli: Cli) -> Result<u8> {
+    if let Command::Plan { domain, max_rows, max_cases } = &cli.command {
+        let domain = serde_json::from_str::<Domain>(&read(domain)?)?;
+        let plan = SearchPlan::new(&domain, *max_rows, *max_cases)?;
+        println!("{}", serde_json::to_string_pretty(&plan)?);
+        return Ok(0);
+    }
     ensure!(cli.disposable_db, "refusing to run without --disposable-db; never connect to production");
     let dsn = cli.dsn.as_deref().context("set QVERSE_DSN or provide --dsn")?;
     match cli.command {
+        Command::Plan { .. } => unreachable!("plan already handled"),
         Command::Verify { left, right, schema, domain, max_rows, max_cases, timeout_ms, witness } => {
             let exp = Experiment {
                 schema: read(&schema)?, left: read(&left)?, right: read(&right)?,

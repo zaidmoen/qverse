@@ -1,4 +1,4 @@
-use crate::{model::{Domain, World}, semantics::{validate_query, Outcome}, worlds::Worlds};
+use crate::{model::{Domain, World}, semantics::{validate_query, Outcome}, worlds::{count_worlds, Worlds}};
 use anyhow::{ensure, Context, Result};
 use postgres::{Client, IsolationLevel, NoTls, SimpleQueryMessage, Transaction};
 use serde::{Deserialize, Serialize};
@@ -22,10 +22,45 @@ impl Experiment {
         validate_query(&self.left).context("left query")?;
         validate_query(&self.right).context("right query")?;
         ensure!(!self.schema.trim().is_empty(), "empty schema");
-        ensure!(self.max_rows <= 8, "max_rows must be at most 8");
-        ensure!((1..=100_000).contains(&self.max_cases), "max_cases out of range");
+        validate_bounds(self.max_rows, self.max_cases)?;
         ensure!((1..=60_000).contains(&self.timeout_ms), "timeout_ms out of range");
         Ok(())
+    }
+}
+
+fn validate_bounds(max_rows: usize, max_cases: usize) -> Result<()> {
+    ensure!(max_rows <= 8, "max_rows must be at most 8");
+    ensure!((1..=100_000).contains(&max_cases), "max_cases out of range");
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchPlan {
+    pub candidate_rows: usize,
+    pub max_rows: usize,
+    pub max_cases: usize,
+    pub total_worlds: u64,
+    pub budget_covers_domain: bool,
+}
+
+impl SearchPlan {
+    /// Plan a finite search, without connecting to PostgreSQL or predicting which worlds are valid.
+    pub fn new(domain: &Domain, max_rows: usize, max_cases: usize) -> Result<Self> {
+        domain.validate()?;
+        Self::from_validated_domain(domain, max_rows, max_cases)
+    }
+
+    fn from_validated_domain(domain: &Domain, max_rows: usize, max_cases: usize) -> Result<Self> {
+        validate_bounds(max_rows, max_cases)?;
+        let candidate_rows = domain.tables.iter().map(|table| table.candidates.len()).sum();
+        let total_worlds = count_worlds(candidate_rows, max_rows).context("world count overflow")?;
+        Ok(Self {
+            candidate_rows,
+            max_rows,
+            max_cases,
+            total_worlds,
+            budget_covers_domain: max_cases as u64 >= total_worlds,
+        })
     }
 }
 
@@ -48,6 +83,7 @@ pub enum Status {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
     pub status: Status,
+    pub plan: SearchPlan,
     pub attempted: usize,
     pub valid: usize,
     pub rejected_constraints: usize,
@@ -166,7 +202,8 @@ impl PostgresEngine {
     pub fn verify(&mut self, exp: &Experiment) -> Result<Report> {
         exp.validate()?;
         let mut worlds = Worlds::new(exp.domain.choices(), exp.max_rows);
-        let mut report = Report { status: Status::ExhaustedFiniteDomain, attempted: 0,
+        let plan = SearchPlan::from_validated_domain(&exp.domain, exp.max_rows, exp.max_cases)?;
+        let mut report = Report { status: Status::ExhaustedFiniteDomain, plan, attempted: 0,
             valid: 0, rejected_constraints: 0, difference: None };
         while let Some(world) = worlds.next() {
             if report.attempted == exp.max_cases {
