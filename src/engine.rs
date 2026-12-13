@@ -2,6 +2,7 @@ use crate::{model::{Domain, World}, semantics::{validate_query, Outcome}, worlds
 use anyhow::{ensure, Context, Result};
 use postgres::{Client, IsolationLevel, NoTls, SimpleQueryMessage, Transaction};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,18 +111,49 @@ fn configure(tx: &mut Transaction<'_>, schema: &str, timeout: u64) -> Result<()>
     Ok(())
 }
 
-fn query(tx: &mut Transaction<'_>, sql: &str) -> Result<Outcome> {
+const RESULT_ROW_LIMIT: usize = 100_000;
+const FETCH_BATCH_SIZE: usize = 512;
+
+fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome> {
+    // Each side starts with a fresh budget; the previous side may have lowered
+    // the transaction-local PostgreSQL timeout while fetching its last batch.
+    tx.batch_execute(&format!("SET LOCAL statement_timeout TO '{timeout_ms}ms'"))?;
+    let start = Instant::now();
+    let budget = Duration::from_millis(timeout_ms);
     let stmt = tx.prepare(sql)?;
     ensure!(stmt.params().is_empty(), "parameterized SQL is not supported");
     let column_types = stmt.columns().iter().map(|c| c.type_().name().to_owned()).collect();
+
+    // Prepare above checks that the original text is one statement. A newline
+    // after the SQL also terminates any trailing line comment.
+    tx.batch_execute(&format!("DECLARE qverse_result NO SCROLL CURSOR FOR\n{sql}\n"))?;
     let mut rows = Vec::new();
-    for message in tx.simple_query(sql)? {
-        if let SimpleQueryMessage::Row(row) = message {
-            ensure!(rows.len() < 100_000, "result row limit exceeded");
-            let values = (0..row.len()).map(|i| row.get(i).map(str::to_owned)).collect();
-            rows.push(values);
+    loop {
+        let remaining = budget.saturating_sub(start.elapsed());
+        ensure!(!remaining.is_zero(), "result observation timed out");
+        // PostgreSQL interprets 0ms as no timeout. Round sub-ms time up.
+        let remaining_ms = remaining.as_millis().max(1);
+        tx.batch_execute(&format!("SET LOCAL statement_timeout TO '{remaining_ms}ms'"))?;
+
+        // Ask for one extra row only to distinguish an exact fit from overflow.
+        let fetch_count = FETCH_BATCH_SIZE.min(RESULT_ROW_LIMIT + 1 - rows.len());
+        let mut fetched = 0;
+        for message in tx.simple_query(&format!("FETCH FORWARD {fetch_count} FROM qverse_result"))? {
+            if let SimpleQueryMessage::Row(row) = message {
+                ensure!(rows.len() < RESULT_ROW_LIMIT, "result row limit exceeded");
+                let values = (0..row.len())
+                    .map(|i| row.try_get(i).map(|value| value.map(str::to_owned)))
+                    .collect::<std::result::Result<_, _>>()?;
+                rows.push(values);
+                fetched += 1;
+            }
+        }
+        if fetched < fetch_count {
+            break;
         }
     }
+    ensure!(start.elapsed() < budget, "result observation timed out");
+    tx.batch_execute("CLOSE qverse_result")?;
     Ok(Outcome { column_types, rows }.canonicalize())
 }
 
@@ -193,8 +225,8 @@ impl PostgresEngine {
             .read_only(true)
             .start()?;
         configure(&mut tx, schema, exp.timeout_ms)?;
-        let left = query(&mut tx, &exp.left).context("execute left query")?;
-        let right = query(&mut tx, &exp.right).context("execute right query")?;
+        let left = query(&mut tx, &exp.left, exp.timeout_ms).context("execute left query")?;
+        let right = query(&mut tx, &exp.right, exp.timeout_ms).context("execute right query")?;
         tx.rollback()?;
         Ok(Observation::Compared { left, right })
     }

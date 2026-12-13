@@ -140,3 +140,75 @@ fn cli_writes_and_replays_a_witness_with_documented_exit_codes() {
     assert_eq!(collision.status.code(), Some(3), "{collision:?}");
     assert_eq!(initial.unwrap(), after_collision.unwrap());
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn observes_exact_result_cap_and_rejects_one_extra_row_without_poisoning_connection() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.timeout_ms = 10_000;
+    exp.left = "SELECT n % 2 FROM generate_series(1, 100000) AS n".into();
+    exp.right = exp.left.clone();
+    let report = engine.verify(&exp).unwrap();
+    assert!(matches!(report.status, Status::ExhaustedFiniteDomain));
+    assert_eq!(report.valid, 1);
+
+    exp.right = "SELECT n % 2 FROM generate_series(1, 100001) AS n".into();
+    let error = format!("{:#}", engine.verify(&exp).unwrap_err());
+    assert!(error.contains("execute right query: result row limit exceeded"), "{error}");
+
+    exp.left = "SELECT NULL::text; -- a comment following the statement".into();
+    exp.right = "VALUES ('NULL'::text)".into();
+    let difference = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(difference.left.rows, vec![vec![None]]);
+    assert_eq!(difference.right.rows, vec![vec![Some("NULL".into())]]);
+}
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn retains_types_for_empty_results_and_duplicates_across_fetch_batches() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.left = "SELECT NULL::integer WHERE false".into();
+    exp.right = "SELECT NULL::text WHERE false".into();
+    let difference = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(difference.left.column_types, ["int4"]);
+    assert_eq!(difference.right.column_types, ["text"]);
+    assert!(difference.left.rows.is_empty() && difference.right.rows.is_empty());
+
+    exp.left = "SELECT NULL::text FROM generate_series(1, 513)".into();
+    exp.right = "SELECT NULL::text FROM generate_series(1, 512)".into();
+    let difference = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(difference.left.rows, vec![vec![None]; 513]);
+    assert_eq!(difference.right.rows, vec![vec![None]; 512]);
+}
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn times_out_during_fetch_without_reporting_a_partial_result() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.timeout_ms = 500;
+    exp.left = "SELECT 1 FROM pg_sleep(5)".into();
+    exp.right = "SELECT 1".into();
+
+    let error = engine.verify(&exp).unwrap_err();
+    assert!(format!("{error:#}").contains("execute left query"));
+    assert!(
+        error.chain().any(|cause| cause
+            .downcast_ref::<postgres::Error>()
+            .and_then(|pg| pg.code())
+            .is_some_and(|code| code == &postgres::error::SqlState::QUERY_CANCELED)),
+        "{error:#}"
+    );
+
+    exp.timeout_ms = 2000;
+    exp.left = exp.right.clone();
+    assert!(matches!(
+        engine.verify(&exp).unwrap().status,
+        Status::ExhaustedFiniteDomain
+    ));
+}
