@@ -8,7 +8,7 @@ proof of equivalence.
 | --- | --- |
 | Confirm hosted PostgreSQL workflow | Local baseline passed on PostgreSQL 16.2; check for a green GitHub Actions run separately. |
 | Stabilize the observation model | Specify a policy for type identity, text normalization and ordered vs. unordered results; cover each accepted change with PostgreSQL fixtures. |
-| Stream result observations with explicit limits | Bound row and byte intake before buffering entire results; exceeding a limit is inconclusive, never a match or mismatch. |
+| Bound result bytes separately from row intake | Cursor batches enforce the row cap. Specify a byte budget and account for very wide cells without claiming a process or server memory limit. |
 | Define a first typed IR fragment | Start with a single-table selection/projection with bags and NULL; return unsupported for other queries; cross-check against PostgreSQL. |
 | Compare generation strategies | Use a checked-in experiment manifest, identical bounds, and published seeds; report valid cases, time to first witness and negative results. |
 

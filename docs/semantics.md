@@ -23,7 +23,17 @@ A first discovered counterexample is row-count-minimal within the enumerated, su
 
 Both queries execute within one read-only repeatable-read transaction. Comparison uses sorted multisets of positional PostgreSQL text-protocol cells, preserves NULL and duplicate rows, and includes PostgreSQL column type names. Column aliases and row order are ignored. Type names and text representation are deliberately conservative approximations, not a formal SQL value equivalence relation. Some semantically equal values can have different text representations; output ordering and aliases are not tested.
 
-Exclude volatile or nondeterministic queries, session-mutating functions, external side effects, non-deterministic LIMIT/OFFSET, and order-dependent aggregates without deterministic ordering. A parser gate and read-only transaction are not a sandbox. Query execution errors are inconclusive, not counterexamples. The row cap is checked after the driver collects protocol messages, not a hard memory limit.
+Exclude volatile or nondeterministic queries, session-mutating functions, external side effects, non-deterministic LIMIT/OFFSET, and order-dependent aggregates without deterministic ordering. A parser gate and read-only transaction are not a sandbox. Query execution errors are inconclusive, not counterexamples.
+
+Results are read with a PostgreSQL [forward-only cursor](https://www.postgresql.org/docs/16/sql-declare.html)
+in batches of at most 512 rows. Up to 100,000 rows per query are compared in
+full; one extra row makes the run inconclusive, never a comparison of a
+truncated prefix. The driver buffers each batch and QVERSE retains the accepted
+rows for sorting, so this is not a byte or server-memory limit. Very wide cells
+and plans that materialize or sort before returning rows can still consume
+substantial memory. Each side gets its own observation budget; each fetch uses
+the remaining time for PostgreSQL's statement timeout, and the elapsed budget
+is checked before accepting a result. This is not a hard process deadline.
 
 ## Results
 
