@@ -112,6 +112,7 @@ fn configure(tx: &mut Transaction<'_>, schema: &str, timeout: u64) -> Result<()>
 }
 
 const RESULT_ROW_LIMIT: usize = 100_000;
+const RESULT_TEXT_BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const FETCH_BATCH_SIZE: usize = 512;
 
 fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome> {
@@ -128,6 +129,7 @@ fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome
     // after the SQL also terminates any trailing line comment.
     tx.batch_execute(&format!("DECLARE qverse_result NO SCROLL CURSOR FOR\n{sql}\n"))?;
     let mut rows = Vec::new();
+    let mut bytes_left = RESULT_TEXT_BYTE_LIMIT;
     loop {
         let remaining = budget.saturating_sub(start.elapsed());
         ensure!(!remaining.is_zero(), "result observation timed out");
@@ -142,9 +144,20 @@ fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome
             if let SimpleQueryMessage::Row(row) = message {
                 ensure!(rows.len() < RESULT_ROW_LIMIT, "result row limit exceeded");
                 let values = (0..row.len())
-                    .map(|i| row.try_get(i).map(|value| value.map(str::to_owned)))
-                    .collect::<std::result::Result<_, _>>()?;
-                rows.push(values);
+                    .map(|i| row.try_get(i))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                // Account for the entire row before copying any of its strings.
+                for value in values.iter().flatten() {
+                    bytes_left = bytes_left
+                        .checked_sub(value.len())
+                        .context("result text byte limit exceeded (8 MiB)")?;
+                }
+                rows.push(
+                    values
+                        .into_iter()
+                        .map(|value| value.map(str::to_owned))
+                        .collect(),
+                );
                 fetched += 1;
             }
         }

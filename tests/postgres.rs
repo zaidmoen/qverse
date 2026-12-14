@@ -212,3 +212,35 @@ fn times_out_during_fetch_without_reporting_a_partial_result() {
         Status::ExhaustedFiniteDomain
     ));
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn caps_utf8_payload_bytes_across_batches_and_columns_without_a_partial_verdict() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.timeout_ms = 15_000;
+    // 1024 rows x 8192 bytes; str length is measured in bytes, not characters.
+    exp.left = "SELECT repeat('é', 4096), NULL::text, ''::text FROM generate_series(1, 1024)".into();
+    exp.right = exp.left.clone();
+    assert!(matches!(
+        engine.verify(&exp).unwrap().status,
+        Status::ExhaustedFiniteDomain
+    ));
+
+    // One extra byte, in a separate column, on the final row.
+    exp.right = "SELECT repeat('é', 4096), NULL::text, CASE WHEN n = 1024 THEN 'x' ELSE '' END FROM generate_series(1, 1024) AS n".into();
+    let error = format!("{:#}", engine.verify(&exp).unwrap_err());
+    assert!(error.contains("execute right query: result text byte limit exceeded"), "{error}");
+
+    // One wide value can also exceed the same limit in the first batch.
+    exp.left = "SELECT repeat('x', 8388609)".into();
+    exp.right = "SELECT ''::text".into();
+    let error = format!("{:#}", engine.verify(&exp).unwrap_err());
+    assert!(error.contains("execute left query: result text byte limit exceeded"), "{error}");
+
+    exp.left = "SELECT NULL::text".into();
+    let diff = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(diff.left.rows, vec![vec![None]]);
+    assert_eq!(diff.right.rows, vec![vec![Some(String::new())]]);
+}

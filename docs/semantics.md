@@ -28,10 +28,14 @@ Exclude volatile or nondeterministic queries, session-mutating functions, extern
 Results are read with a PostgreSQL [forward-only cursor](https://www.postgresql.org/docs/16/sql-declare.html)
 in batches of at most 512 rows. Up to 100,000 rows per query are compared in
 full; one extra row makes the run inconclusive, never a comparison of a
-truncated prefix. The driver buffers each batch and QVERSE retains the accepted
-rows for sorting, so this is not a byte or server-memory limit. Very wide cells
-and plans that materialize or sort before returning rows can still consume
-substantial memory. Each side gets its own observation budget; each fetch uses
+truncated prefix. Each side also has a separate 8 MiB budget for the sum of
+UTF-8 text cell [payload bytes](https://www.postgresql.org/docs/16/protocol-message-formats.html), counted before copying a row into the owned
+result. NULL and empty strings cost zero bytes but compare differently.
+Exceeding either budget aborts without a comparison. Protocol framing,
+column metadata, container allocations, and both sides' combined size are
+not covered by the per-side payload cap. The driver can buffer a full batch,
+including a very wide cell, before QVERSE checks it. The cap is not a hard
+client or server memory limit. Each side gets its own observation budget; each fetch uses
 the remaining time for PostgreSQL's statement timeout, and the elapsed budget
 is checked before accepting a result. This is not a hard process deadline.
 
