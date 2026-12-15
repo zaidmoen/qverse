@@ -115,7 +115,27 @@ const RESULT_ROW_LIMIT: usize = 100_000;
 const RESULT_TEXT_BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const FETCH_BATCH_SIZE: usize = 512;
 
-fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome> {
+#[derive(Clone, Copy)]
+pub(crate) enum TypeLabels {
+    Legacy,
+    Qualified,
+}
+
+fn type_label(name: &str, schema: &str, fixture_schema: &str, policy: TypeLabels) -> String {
+    match policy {
+        TypeLabels::Legacy => name.to_owned(),
+        TypeLabels::Qualified if schema == fixture_schema => format!("@fixture.{}", ident(name)),
+        TypeLabels::Qualified => format!("{}.{}", ident(schema), ident(name)),
+    }
+}
+
+fn query(
+    tx: &mut Transaction<'_>,
+    sql: &str,
+    timeout_ms: u64,
+    fixture_schema: &str,
+    policy: TypeLabels,
+) -> Result<Outcome> {
     // Each side starts with a fresh budget; the previous side may have lowered
     // the transaction-local PostgreSQL timeout while fetching its last batch.
     tx.batch_execute(&format!("SET LOCAL statement_timeout TO '{timeout_ms}ms'"))?;
@@ -123,7 +143,14 @@ fn query(tx: &mut Transaction<'_>, sql: &str, timeout_ms: u64) -> Result<Outcome
     let budget = Duration::from_millis(timeout_ms);
     let stmt = tx.prepare(sql)?;
     ensure!(stmt.params().is_empty(), "parameterized SQL is not supported");
-    let column_types = stmt.columns().iter().map(|c| c.type_().name().to_owned()).collect();
+    let column_types = stmt
+        .columns()
+        .iter()
+        .map(|column| {
+            let ty = column.type_();
+            type_label(ty.name(), ty.schema(), fixture_schema, policy)
+        })
+        .collect();
 
     // Prepare above checks that the original text is one statement. A newline
     // after the SQL also terminates any trailing line comment.
@@ -188,9 +215,18 @@ impl PostgresEngine {
     }
 
     pub fn observe(&mut self, exp: &Experiment, world: &World) -> Result<Observation> {
+        self.observe_with_type_labels(exp, world, TypeLabels::Qualified)
+    }
+
+    pub(crate) fn observe_with_type_labels(
+        &mut self,
+        exp: &Experiment,
+        world: &World,
+        policy: TypeLabels,
+    ) -> Result<Observation> {
         exp.domain.validate_world(world)?;
         let schema = format!("qverse_{}", Uuid::new_v4().simple());
-        let result = self.observe_inner(exp, world, &schema);
+        let result = self.observe_inner(exp, world, &schema, policy);
         let cleanup = self.client.batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", ident(&schema)));
         match (result, cleanup) {
             (Ok(value), Ok(())) => Ok(value),
@@ -200,7 +236,13 @@ impl PostgresEngine {
         }
     }
 
-    fn observe_inner(&mut self, exp: &Experiment, world: &World, schema: &str) -> Result<Observation> {
+    fn observe_inner(
+        &mut self,
+        exp: &Experiment,
+        world: &World,
+        schema: &str,
+        policy: TypeLabels,
+    ) -> Result<Observation> {
         let mut tx = self.client.transaction()?;
         tx.batch_execute(&format!("CREATE SCHEMA {}", ident(schema)))?;
         configure(&mut tx, schema, exp.timeout_ms)?;
@@ -238,8 +280,8 @@ impl PostgresEngine {
             .read_only(true)
             .start()?;
         configure(&mut tx, schema, exp.timeout_ms)?;
-        let left = query(&mut tx, &exp.left, exp.timeout_ms).context("execute left query")?;
-        let right = query(&mut tx, &exp.right, exp.timeout_ms).context("execute right query")?;
+        let left = query(&mut tx, &exp.left, exp.timeout_ms, schema, policy).context("execute left query")?;
+        let right = query(&mut tx, &exp.right, exp.timeout_ms, schema, policy).context("execute right query")?;
         tx.rollback()?;
         Ok(Observation::Compared { left, right })
     }

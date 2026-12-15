@@ -21,7 +21,22 @@ A first discovered counterexample is row-count-minimal within the enumerated, su
 
 ## Observations
 
-Both queries execute within one read-only repeatable-read transaction. Comparison uses sorted multisets of positional PostgreSQL text-protocol cells, preserves NULL and duplicate rows, and includes PostgreSQL column type names. Column aliases and row order are ignored. Type names and text representation are deliberately conservative approximations, not a formal SQL value equivalence relation. Some semantically equal values can have different text representations; output ordering and aliases are not tested.
+Both queries execute within one read-only repeatable-read transaction.
+Comparison uses sorted multisets of positional PostgreSQL text-protocol
+cells. It preserves NULL and duplicate rows but ignores column aliases and
+row order. Non-NULL values use exact text equality; for instance, the
+numeric outputs `1.0` and `1.00` compare differently. This is not PostgreSQL's
+typed equality or a formal SQL value equivalence relation.
+
+Each column also includes the schema and name of the type that PostgreSQL
+exposes in prepared-statement metadata (see
+[`pg_type`](https://www.postgresql.org/docs/16/catalog-pg-type.html)).
+Names use quoted identifiers, e.g. `"pg_catalog"."text"`. A type from the
+generated per-world fixture schema uses `@fixture` in place of its random
+schema name, so its identity within an experiment survives replay. The
+label does not encode type modifiers or reconstruct types that PostgreSQL
+does not distinguish in its returned metadata. Database-local type OIDs
+are not stored in the observation.
 
 Exclude volatile or nondeterministic queries, session-mutating functions, external side effects, non-deterministic LIMIT/OFFSET, and order-dependent aggregates without deterministic ordering. A parser gate and read-only transaction are not a sandbox. Query execution errors are inconclusive, not counterexamples.
 
@@ -51,4 +66,7 @@ Only the first state is evidence of a mismatch. None of the non-counterexample s
 
 ## Witnesses
 
-Version 1 records the experiment, selected rows and both observed results. Replay reconstructs the world and requires the same difference. Database version, collation, extensions and other environment details must be controlled externally; cross-version reproducibility is not guaranteed. Witness files may contain sensitive candidate data or SQL; inspect before sharing.
+Version 2 records the experiment, selected rows and both observed results
+with qualified type labels. Replay reconstructs the world and requires the
+same difference. Version 1 files remain replayable using their original bare
+type names; other observation limits still apply. Database version, collation, extensions and other environment details must be controlled externally; cross-version reproducibility is not guaranteed. Witness files may contain sensitive candidate data or SQL; inspect before sharing.

@@ -174,8 +174,8 @@ fn retains_types_for_empty_results_and_duplicates_across_fetch_batches() {
     exp.left = "SELECT NULL::integer WHERE false".into();
     exp.right = "SELECT NULL::text WHERE false".into();
     let difference = engine.verify(&exp).unwrap().difference.unwrap();
-    assert_eq!(difference.left.column_types, ["int4"]);
-    assert_eq!(difference.right.column_types, ["text"]);
+    assert_eq!(difference.left.column_types, [r#""pg_catalog"."int4""#]);
+    assert_eq!(difference.right.column_types, [r#""pg_catalog"."text""#]);
     assert!(difference.left.rows.is_empty() && difference.right.rows.is_empty());
 
     exp.left = "SELECT NULL::text FROM generate_series(1, 513)".into();
@@ -243,4 +243,41 @@ fn caps_utf8_payload_bytes_across_batches_and_columns_without_a_partial_verdict(
     let diff = engine.verify(&exp).unwrap().difference.unwrap();
     assert_eq!(diff.left.rows, vec![vec![None]]);
     assert_eq!(diff.right.rows, vec![vec![Some(String::new())]]);
+}
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn compares_schema_qualified_types_and_replays_with_fresh_fixture_names() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.schema += r#" CREATE TYPE "text" AS ENUM ('same');"#;
+    exp.left = "SELECT 'same'::text".into();
+    exp.right = "SELECT 'same'::pg_catalog.text".into();
+    let difference = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(difference.left.rows, difference.right.rows);
+    assert_eq!(difference.left.column_types, [r#"@fixture."text""#]);
+    assert_eq!(difference.right.column_types, [r#""pg_catalog"."text""#]);
+    let witness = Witness::new(exp, difference);
+    assert_eq!(witness.version, 2);
+    assert!(witness.replay(&mut engine).unwrap());
+}
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn replays_v1_with_bare_type_names_and_does_not_normalize_numeric_text() {
+    let mut engine = connect();
+    let mut exp = experiment();
+    exp.max_rows = 0;
+    exp.left = "SELECT 1.0::numeric".into();
+    exp.right = "SELECT 1.00::numeric".into();
+    let difference = engine.verify(&exp).unwrap().difference.unwrap();
+    assert_eq!(difference.left.column_types, [r#""pg_catalog"."numeric""#]);
+    assert_eq!(difference.left.column_types, difference.right.column_types);
+    assert_eq!(difference.left.rows, vec![vec![Some("1.0".into())]]);
+    assert_eq!(difference.right.rows, vec![vec![Some("1.00".into())]]);
+    let mut old = Witness { version: 1, experiment: exp, difference };
+    old.difference.left.column_types = vec!["numeric".into()];
+    old.difference.right.column_types = vec!["numeric".into()];
+    assert!(old.replay(&mut engine).unwrap());
 }
