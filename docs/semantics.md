@@ -70,3 +70,18 @@ Version 2 records the experiment, selected rows and both observed results
 with qualified type labels. Replay reconstructs the world and requires the
 same difference. Version 1 files remain replayable using their original bare
 type names; other observation limits still apply. Database version, collation, extensions and other environment details must be controlled externally; cross-version reproducibility is not guaranteed. Witness files may contain sensitive candidate data or SQL; inspect before sharing.
+
+## Experimental typed IR
+
+The library's `typed_ir` module starts with one supplied bag and nullable
+`bigint`, `boolean`, or `text` columns. It validates column offsets and row
+types, then applies no filter, `IS NULL`, or a same-type `bigint`/`boolean`
+equality filter, followed by an explicit projection. As in [PostgreSQL's
+comparison rules](https://www.postgresql.org/docs/16/functions-comparison.html),
+ordinary equality involving NULL is unknown and does not pass the filter.
+Output preserves duplicates and projected column order; row order is ignored.
+
+The fragment deliberately rejects text equality (collation is not modeled).
+It does not lower SQL, perform casts, handle joins, or replace the verifier's
+text observation policy. The disposable PostgreSQL integration test compares
+six explicit filter/projection cases without converting typed cells to text.

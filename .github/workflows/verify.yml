@@ -35,4 +35,4 @@ jobs:
       - name: Exercise the verifier on disposable PostgreSQL
         env:
           QVERSE_DSN: postgresql://qverse:qverse_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/qverse_test
-        run: cargo test --locked --test postgres -- --ignored
+        run: cargo test --locked --test postgres --test typed_ir_postgres -- --ignored
