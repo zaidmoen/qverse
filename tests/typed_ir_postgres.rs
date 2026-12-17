@@ -90,3 +90,54 @@ fn typed_fragment_agrees_with_postgres_for_bags_and_nulls() {
         assert_eq!(actual.rows, expected, "{filter}");
     }
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn lowered_sql_matches_postgres_identifier_binding_and_null_semantics() {
+    use qverse::sql_lowering::lower;
+    use Value::{BigInt, Boolean, Null};
+
+    let mut client = Client::connect(
+        &std::env::var("QVERSE_DSN").expect("use disposable database"),
+        NoTls,
+    )
+    .unwrap();
+    client
+        .batch_execute(
+            r#"CREATE TEMP TABLE "Fixture"(id bigint, "Flag" boolean);
+        INSERT INTO "Fixture" VALUES (-2, true), (-2, true), (NULL, false), (3, NULL);"#,
+        )
+        .unwrap();
+    let rows = vec![
+        vec![BigInt(-2), Boolean(true)],
+        vec![BigInt(-2), Boolean(true)],
+        vec![Null, Boolean(false)],
+        vec![BigInt(3), Null],
+    ];
+    for sql in [
+        r#"SELECT ID, "Flag" FROM "Fixture" WHERE ID = -2"#,
+        r#"SELECT id, "Flag" FROM "Fixture" WHERE "Flag" = false"#,
+        r#"SELECT id, "Flag" FROM "Fixture" WHERE id = NULL"#,
+        r#"SELECT id, "Flag" FROM "Fixture" WHERE "Flag" IS NULL"#,
+    ] {
+        let plan = lower(
+            sql,
+            "Fixture",
+            &[("id", Type::BigInt), ("Flag", Type::Boolean)],
+        )
+        .unwrap();
+        let mut expected: Vec<Row> = client
+            .query(sql, &[])
+            .unwrap()
+            .into_iter()
+            .map(|row| {
+                vec![
+                    row.get::<_, Option<i64>>(0).map_or(Null, BigInt),
+                    row.get::<_, Option<bool>>(1).map_or(Null, Boolean),
+                ]
+            })
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(plan.evaluate(&rows).unwrap().rows, expected, "{sql}");
+    }
+}

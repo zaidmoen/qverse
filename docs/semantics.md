@@ -85,3 +85,20 @@ The fragment deliberately rejects text equality (collation is not modeled).
 It does not lower SQL, perform casts, handle joins, or replace the verifier's
 text observation policy. The disposable PostgreSQL integration test compares
 six explicit filter/projection cases without converting typed cells to text.
+
+### Experimental SQL lowering
+
+`sql_lowering::lower` binds exactly one unqualified table and explicit,
+unaliased column names to a caller-supplied schema. It accepts no filter,
+`column IS NULL`, or `column = literal` for an in-range signed decimal
+integer, boolean, or NULL, subject to the IR's type checks. ASCII unquoted
+identifiers fold to lowercase; double-quoted names match exactly. See
+[PostgreSQL's identifier rules](https://www.postgresql.org/docs/16/sql-syntax-lexical.html).
+The caller supplies actual stored names and ordered column types, and is
+responsible for binding the intended ordinary table, not an inheriting,
+filtered, or otherwise modified relation.
+
+Anything outside the subset is rejected rather than approximated. This
+includes wildcards, aliases, joins, order, limits, grouping, casts and
+compound predicates. This API does not change `verify`; it is not a
+general-purpose SQL parser, security sandbox, or equivalence proof.
