@@ -141,3 +141,107 @@ fn lowered_sql_matches_postgres_identifier_binding_and_null_semantics() {
         assert_eq!(plan.evaluate(&rows).unwrap().rows, expected, "{sql}");
     }
 }
+
+#[test]
+#[ignore = "requires a disposable PostgreSQL database"]
+fn lowered_bigint_filters_match_postgres_across_literal_boundaries() {
+    use postgres::types::Type as PgType;
+    use qverse::sql_lowering::lower;
+    use Value::{BigInt, Boolean, Null};
+
+    // PostgreSQL can infer int4, int8 or numeric for these literal expressions.
+    const IDS: [Option<i64>; 10] = [
+        None,
+        Some(i64::MIN),
+        Some(i64::MIN + 1),
+        Some(i32::MIN as i64 - 1),
+        Some(i32::MIN as i64),
+        Some(-1),
+        Some(0),
+        Some(i32::MAX as i64),
+        Some(i32::MAX as i64 + 1),
+        Some(i64::MAX),
+    ];
+    let mut client = Client::connect(
+        &std::env::var("QVERSE_DSN").expect("use disposable database"),
+        NoTls,
+    )
+    .unwrap();
+    client
+        .batch_execute(r#"CREATE TEMP TABLE edge_cases(id bigint, "Flag" boolean);"#)
+        .unwrap();
+    let insert = client
+        .prepare(r#"INSERT INTO edge_cases (id, "Flag") VALUES ($1, $2)"#)
+        .unwrap();
+
+    let filters = IDS
+        .iter()
+        .flatten()
+        .map(|id| format!(" WHERE id = {id}"))
+        .chain(
+            [
+                "",
+                " WHERE id = 1",
+                " WHERE id = NULL",
+                " WHERE id IS NULL",
+                r#" WHERE "Flag" = true"#,
+                r#" WHERE "Flag" = false"#,
+                r#" WHERE "Flag" IS NULL"#,
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .collect::<Vec<_>>();
+
+    // Deterministic generated bags, including the empty bag. In nonempty bags
+    // every boundary is present and the number of copies and NULL flags varies.
+    for seed in [None, Some(1_u64), Some(42), Some(20261218)] {
+        client.batch_execute("TRUNCATE edge_cases").unwrap();
+        let mut rows = Vec::new();
+        if let Some(mut state) = seed {
+            for id in IDS {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let flag = [None, Some(false), Some(true)][((state >> 32) % 3) as usize];
+                for _ in 0..(1 + (state >> 48) % 4) {
+                    client.execute(&insert, &[&id, &flag]).unwrap();
+                    rows.push(vec![id.map_or(Null, BigInt), flag.map_or(Null, Boolean)]);
+                }
+            }
+        }
+        for filter in &filters {
+            let sql = format!(r#"SELECT ID, "Flag", id FROM EDGE_CASES{filter}"#);
+            let plan = lower(
+                &sql,
+                "edge_cases",
+                &[("id", Type::BigInt), ("Flag", Type::Boolean)],
+            )
+            .unwrap();
+            let statement = client.prepare(&sql).unwrap();
+            assert_eq!(
+                statement
+                    .columns()
+                    .iter()
+                    .map(|c| c.type_())
+                    .collect::<Vec<_>>(),
+                [&PgType::INT8, &PgType::BOOL, &PgType::INT8]
+            );
+            let mut expected: Vec<Row> = client
+                .query(&statement, &[])
+                .unwrap()
+                .into_iter()
+                .map(|row| {
+                    let id = |column| row.get::<_, Option<i64>>(column).map_or(Null, BigInt);
+                    vec![
+                        id(0),
+                        row.get::<_, Option<bool>>(1).map_or(Null, Boolean),
+                        id(2),
+                    ]
+                })
+                .collect();
+            expected.sort_unstable();
+            let actual = plan.evaluate(&rows).unwrap();
+            assert_eq!(actual.types, [Type::BigInt, Type::Boolean, Type::BigInt]);
+            assert_eq!(actual.rows, expected, "seed={seed:?}: {sql}");
+        }
+    }
+}

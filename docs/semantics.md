@@ -102,3 +102,12 @@ Anything outside the subset is rejected rather than approximated. This
 includes wildcards, aliases, joins, order, limits, grouping, casts and
 compound predicates. This API does not change `verify`; it is not a
 general-purpose SQL parser, security sandbox, or equivalence proof.
+
+The seeded parity test compares PostgreSQL types and full sorted bags (not
+sets) for 16 queries on each of four bags: one empty and three seeded with
+duplicate rows and NULLs. The literals straddle the
+[integer and bigint ranges](https://www.postgresql.org/docs/16/datatype-numeric.html),
+including both bigint endpoints. An absent key checks empty output on a
+nonempty input. Separate Rust regressions check rejection just outside the
+bigint range and require quoted names longer than 63 bytes to be rejected
+rather than silently truncated. These tests cover the declared fragment only.

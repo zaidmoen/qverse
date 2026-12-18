@@ -225,6 +225,16 @@ mod tests {
     }
 
     #[test]
+    fn quoted_name_limits_are_measured_in_bytes_without_truncation() {
+        let accepted = format!("{}x", "é".repeat(31));
+        let oversized = format!("{accepted}y");
+        let query = |column: &str| format!(r#"SELECT "{column}" FROM t"#);
+        assert!(lower(&query(&accepted), "t", &[(&accepted, Type::Text)]).is_ok());
+        assert!(lower(&query(&oversized), "t", &[(&accepted, Type::Text)]).is_err());
+        assert!(lower(&query(&oversized), "t", &[(&oversized, Type::Text)]).is_err());
+    }
+
+    #[test]
     fn outside_fragment_is_never_silently_accepted() {
         for sql in [
             "SELECT DISTINCT id FROM t",
@@ -247,6 +257,8 @@ mod tests {
             "SELECT id FROM t WHERE id = 2.0",
             "SELECT id FROM t WHERE id = true",
             "SELECT id FROM t WHERE id = 9223372036854775808",
+            "SELECT id FROM t WHERE id = -9223372036854775809",
+            "SELECT id FROM t WHERE id = +0",
             "SELECT id FROM t WHERE id = 1 OR id IS NULL",
             "SELECT id FROM t; SELECT id FROM t",
         ] {
