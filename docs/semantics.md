@@ -111,3 +111,12 @@ including both bigint endpoints. An absent key checks empty output on a
 nonempty input. Separate Rust regressions check rejection just outside the
 bigint range and require quoted names longer than 63 bytes to be rejected
 rather than silently truncated. These tests cover the declared fragment only.
+
+A UTF-8 PostgreSQL fixture also checks the SQL lowering path for text
+projection and `IS NULL`. Empty strings, spaces, trailing spaces, composed
+and decomposed Unicode, and duplicate rows retain their exact values. The
+quoted text column name occupies 63 bytes; repeated projection preserves
+type metadata even when no rows match. See
+[PostgreSQL character types](https://www.postgresql.org/docs/16/datatype-character.html).
+Text equality and explicit collation remain unsupported, including
+`text_column = NULL`; use `IS NULL` to test for NULL in this fragment.

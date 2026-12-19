@@ -245,3 +245,102 @@ fn lowered_bigint_filters_match_postgres_across_literal_boundaries() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a disposable UTF-8 PostgreSQL database"]
+fn lowered_text_projection_preserves_exact_values_and_null_filtering() {
+    use postgres::types::Type as PgType;
+    use qverse::sql_lowering::lower;
+    use Value::{BigInt, Null, Text};
+
+    let mut client = Client::connect(
+        &std::env::var("QVERSE_DSN").expect("use disposable database"),
+        NoTls,
+    )
+    .unwrap();
+    let column = format!("{}x", "é".repeat(31));
+    assert_eq!(column.len(), 63);
+    client
+        .batch_execute(&format!(
+            r#"CREATE TEMP TABLE "Labels"(id bigint, "{column}" text)"#
+        ))
+        .unwrap();
+    let insert = client
+        .prepare(r#"INSERT INTO "Labels" VALUES ($1, $2)"#)
+        .unwrap();
+    let records: [(Option<i64>, Option<&str>); 11] = [
+        (None, None),
+        (Some(1), None),
+        (Some(1), Some("")),
+        (Some(1), Some("")),
+        (None, Some(" ")),
+        (Some(1), Some("نابلس")),
+        (Some(1), Some("é")),
+        (Some(1), Some("e\u{301}")),
+        (Some(2), Some("a")),
+        (Some(2), Some("a ")),
+        (Some(2), Some("line 1\nline 2")),
+    ];
+    let rows: Vec<Row> = records
+        .iter()
+        .map(|(id, label)| {
+            client.execute(&insert, &[id, label]).unwrap();
+            vec![
+                id.map_or(Null, BigInt),
+                label.map_or(Null, |s| Text(s.into())),
+            ]
+        })
+        .collect();
+    let schema = [("id", Type::BigInt), (column.as_str(), Type::Text)];
+    let projection = format!(r#"SELECT "{column}", ID, "{column}" FROM "Labels""#);
+    let filters = [
+        (String::new(), records.len()),
+        (format!(r#" WHERE "{column}" IS NULL"#), 2),
+        (" WHERE id IS NULL".into(), 2),
+        (" WHERE id = 1".into(), 6),
+        (" WHERE id = 99".into(), 0),
+    ];
+    for (filter, expected_count) in filters {
+        let sql = format!("{projection}{filter}");
+        let plan = lower(&sql, "Labels", &schema).unwrap();
+        let actual = plan.evaluate(&rows).unwrap();
+        let statement = client.prepare(&sql).unwrap();
+        assert_eq!(
+            statement
+                .columns()
+                .iter()
+                .map(|c| c.type_())
+                .collect::<Vec<_>>(),
+            [&PgType::TEXT, &PgType::INT8, &PgType::TEXT]
+        );
+        let mut expected: Vec<Row> = client
+            .query(&statement, &[])
+            .unwrap()
+            .into_iter()
+            .map(|row| {
+                let text = |index| row.get::<_, Option<String>>(index).map_or(Null, Text);
+                vec![
+                    text(0),
+                    row.get::<_, Option<i64>>(1).map_or(Null, BigInt),
+                    text(2),
+                ]
+            })
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(expected.len(), expected_count, "{sql}");
+        assert_eq!(actual.types, [Type::Text, Type::BigInt, Type::Text]);
+        assert_eq!(actual.rows, expected, "{sql}");
+    }
+
+    // PostgreSQL accepts these expressions; QVERSE intentionally does not
+    // lower text equality or explicit collation.
+    for filter in [
+        format!(r#" WHERE "{column}" = ''"#),
+        format!(r#" WHERE "{column}" = NULL"#),
+        format!(r#" WHERE "{column}" COLLATE "C" IS NULL"#),
+    ] {
+        let sql = format!("{projection}{filter}");
+        assert!(client.prepare(&sql).is_ok(), "{sql}");
+        assert!(lower(&sql, "Labels", &schema).is_err(), "{sql}");
+    }
+}
