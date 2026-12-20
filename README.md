@@ -111,3 +111,13 @@ The UTF-8 fixture uses exact stored table and column names, with nullable
 or projected columns. Unsupported syntax, invalid cells and exceeded
 limits exit with code 3 and no result. The supported fragment is described
 in [the semantics guide](docs/semantics.md#experimental-sql-lowering).
+
+Compare two supported queries on the same fixture with:
+
+```sh
+cargo run --locked -- compare-fixture examples/typed-fixture/query.sql examples/typed-fixture/query.sql --fixture examples/typed-fixture/fixture.json
+```
+
+The result reports whether the typed bags match on that one supplied fixture
+and includes both outputs. A match is fixture-specific evidence, not an
+equivalence claim; `verify` remains the separate bounded PostgreSQL search.
