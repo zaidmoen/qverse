@@ -7,9 +7,9 @@ proof of equivalence.
 | Next | Acceptance evidence |
 | --- | --- |
 | Confirm hosted PostgreSQL workflow | Local baseline passed on PostgreSQL 16.2; check for a green GitHub Actions run separately. |
-| Stabilize the observation model | Specify a policy for type identity, text normalization and ordered vs. unordered results; cover each accepted change with PostgreSQL fixtures. |
-| Stream result observations with explicit limits | Bound row and byte intake before buffering entire results; exceeding a limit is inconclusive, never a match or mismatch. |
-| Define a first typed IR fragment | Start with a single-table selection/projection with bags and NULL; return unsupported for other queries; cross-check against PostgreSQL. |
+| Evaluate typed normalization separately | The qualified-type text policy is the baseline. Measure the differences between exact text and PostgreSQL typed equality before adopting normalization. |
+| Evaluate driver-level intake for very wide cells | The observer caps accepted payload bytes per side. A FETCH can still buffer a wide row before accounting; measure it without claiming a process or server memory cap. |
+| Expand parity on the lowered SQL subset | Seeded bigint/bool cases plus UTF-8 text projection and NULL filtering now have PostgreSQL parity coverage. The bounded eval-fixture command exposes one local typed bag without changing verify. Next, support explicit paired comparison on the same fixture while keeping the outcome separate from general equivalence. |
 | Compare generation strategies | Use a checked-in experiment manifest, identical bounds, and published seeds; report valid cases, time to first witness and negative results. |
 
 ## Evidence anchors
@@ -23,3 +23,7 @@ proof of equivalence.
 ## Verified baseline
 
 2026-12-11: Rust 1.100.1, disposable PostgreSQL 16.2; seven Rust unit tests and six PostgreSQL integration tests passed. The CLI regression exercises witness creation, exact replay, and refusal to overwrite existing evidence. This is bounded test evidence, not a universal equivalence result.
+
+## Finite search preflight
+
+Report indexed search-space size and whether the configured budget covers it before opening PostgreSQL. This makes bounds visible without changing enumeration order, witnesses, or the meaning of verification outcomes.
