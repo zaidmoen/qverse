@@ -92,3 +92,22 @@ The second command requires a running disposable database and QVERSE_DSN.
 
 Finite testing does not establish general equivalence. Inputs must be deterministic and trusted; this is not an SQL sandbox. Constraint discovery, symbolic verification, automated repair and performance envelopes are research milestones, not shipped features.
 
+
+## Evaluate one local typed fixture (experimental)
+
+```sh
+cargo run --locked -- eval-fixture examples/typed-fixture/query.sql --fixture examples/typed-fixture/fixture.json
+```
+
+This command does not connect to PostgreSQL. It evaluates one supported
+SELECT on caller-supplied rows and returns JSON with ordered projection
+types and a canonical bag of rows, preserving duplicates and NULLs. It
+does not compare two queries, prove equivalence, or change `verify`.
+
+The UTF-8 fixture uses exact stored table and column names, with nullable
+`bigint` (signed 64-bit JSON integer), `boolean`, and `text` cells. Use a
+64-bit-capable JSON reader for bigint results. The command accepts up to
+64 KiB of fixture JSON, 4 KiB of SQL, 1,024 input rows, and 32 input
+or projected columns. Unsupported syntax, invalid cells and exceeded
+limits exit with code 3 and no result. The supported fragment is described
+in [the semantics guide](docs/semantics.md#experimental-sql-lowering).

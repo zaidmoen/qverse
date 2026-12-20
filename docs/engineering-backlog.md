@@ -9,7 +9,7 @@ proof of equivalence.
 | Confirm hosted PostgreSQL workflow | Local baseline passed on PostgreSQL 16.2; check for a green GitHub Actions run separately. |
 | Evaluate typed normalization separately | The qualified-type text policy is the baseline. Measure the differences between exact text and PostgreSQL typed equality before adopting normalization. |
 | Evaluate driver-level intake for very wide cells | The observer caps accepted payload bytes per side. A FETCH can still buffer a wide row before accounting; measure it without claiming a process or server memory cap. |
-| Expand parity on the lowered SQL subset | Seeded bigint/bool cases plus UTF-8 text projection and NULL filtering now have PostgreSQL parity coverage. Next, expose a separately named, explicitly bounded entry point for supplied typed fixtures; keep the default verifier unchanged. |
+| Expand parity on the lowered SQL subset | Seeded bigint/bool cases plus UTF-8 text projection and NULL filtering now have PostgreSQL parity coverage. The bounded eval-fixture command exposes one local typed bag without changing verify. Next, support explicit paired comparison on the same fixture while keeping the outcome separate from general equivalence. |
 | Compare generation strategies | Use a checked-in experiment manifest, identical bounds, and published seeds; report valid cases, time to first witness and negative results. |
 
 ## Evidence anchors

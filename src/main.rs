@@ -1,7 +1,17 @@
+mod typed_fixture;
+
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use qverse::{engine::{Experiment, PostgresEngine, SearchPlan, Status}, model::Domain, witness::Witness};
-use std::{fs, path::{Path, PathBuf}, process::ExitCode};
+use qverse::{
+    engine::{Experiment, PostgresEngine, SearchPlan, Status},
+    model::Domain,
+    witness::Witness,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(version, about = "Bounded SQL differential verification")]
@@ -26,6 +36,12 @@ enum Command {
         #[arg(long, default_value_t = 1000)]
         max_cases: usize,
     },
+    /// Evaluate a supported SELECT on one typed JSON fixture without a database.
+    EvalFixture {
+        sql: PathBuf,
+        #[arg(long)]
+        fixture: PathBuf,
+    },
     Verify {
         left: PathBuf,
         right: PathBuf,
@@ -42,7 +58,9 @@ enum Command {
         #[arg(long, default_value = "failure.qwitness")]
         witness: PathBuf,
     },
-    Replay { witness: PathBuf },
+    Replay {
+        witness: PathBuf,
+    },
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -50,28 +68,61 @@ fn read(path: &Path) -> Result<String> {
 }
 
 fn run(cli: Cli) -> Result<u8> {
-    if let Command::Plan { domain, max_rows, max_cases } = &cli.command {
+    if let Command::Plan {
+        domain,
+        max_rows,
+        max_cases,
+    } = &cli.command
+    {
         let domain = serde_json::from_str::<Domain>(&read(domain)?)?;
         let plan = SearchPlan::new(&domain, *max_rows, *max_cases)?;
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(0);
     }
-    ensure!(cli.disposable_db, "refusing to run without --disposable-db; never connect to production");
-    let dsn = cli.dsn.as_deref().context("set QVERSE_DSN or provide --dsn")?;
+    if let Command::EvalFixture { sql, fixture } = &cli.command {
+        println!("{}", typed_fixture::evaluate(sql, fixture)?);
+        return Ok(0);
+    }
+    ensure!(
+        cli.disposable_db,
+        "refusing to run without --disposable-db; never connect to production"
+    );
+    let dsn = cli
+        .dsn
+        .as_deref()
+        .context("set QVERSE_DSN or provide --dsn")?;
     match cli.command {
-        Command::Plan { .. } => unreachable!("plan already handled"),
-        Command::Verify { left, right, schema, domain, max_rows, max_cases, timeout_ms, witness } => {
+        Command::Plan { .. } | Command::EvalFixture { .. } => {
+            unreachable!("offline command already handled")
+        }
+        Command::Verify {
+            left,
+            right,
+            schema,
+            domain,
+            max_rows,
+            max_cases,
+            timeout_ms,
+            witness,
+        } => {
             let exp = Experiment {
-                schema: read(&schema)?, left: read(&left)?, right: read(&right)?,
+                schema: read(&schema)?,
+                left: read(&left)?,
+                right: read(&right)?,
                 domain: serde_json::from_str::<Domain>(&read(&domain)?)?,
-                max_rows, max_cases, timeout_ms,
+                max_rows,
+                max_cases,
+                timeout_ms,
             };
             exp.validate()?;
             let mut engine = PostgresEngine::connect(dsn)?;
             let report = engine.verify(&exp)?;
             if let Some(diff) = report.difference.clone() {
                 // Never overwrite existing evidence without a deliberate user action.
-                let file = fs::OpenOptions::new().create_new(true).write(true).open(&witness)
+                let file = fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&witness)
                     .with_context(|| format!("create {}", witness.display()))?;
                 serde_json::to_writer_pretty(file, &Witness::new(exp, diff))?;
                 eprintln!("Witness written to {}", witness.display());

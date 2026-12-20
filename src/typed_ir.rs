@@ -88,6 +88,11 @@ impl Select {
         })
     }
 
+    /// Types of projected columns, in projection order.
+    pub fn output_types(&self) -> &[Type] {
+        &self.output
+    }
+
     /// Returns a canonical bag, not a claim about SQL output order.
     pub fn evaluate(&self, input: &[Row]) -> Result<Bag> {
         let mut rows = Vec::new();

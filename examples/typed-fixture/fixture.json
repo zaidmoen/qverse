@@ -1,0 +1,9 @@
+{
+  "table": "samples",
+  "columns": [
+    {"name": "id", "type": "bigint"},
+    {"name": "enabled", "type": "boolean"},
+    {"name": "label", "type": "text"}
+  ],
+  "rows": [[1, null, ""], [1, null, ""], [2, null, "نابلس"], [3, true, null]]
+}
