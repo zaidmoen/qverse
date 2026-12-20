@@ -148,3 +148,15 @@ pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
         .collect();
     Ok(json!({"scope": "single_supplied_fixture", "types": types, "rows": rows}))
 }
+
+pub(crate) fn compare(left_path: &Path, right_path: &Path, fixture_path: &Path) -> Result<Json> {
+    let left = evaluate(left_path, fixture_path)?;
+    let right = evaluate(right_path, fixture_path)?;
+    let same = left["types"] == right["types"] && left["rows"] == right["rows"];
+    Ok(json!({
+        "scope": "single_supplied_fixture_pair",
+        "comparison": if same { "same_on_supplied_fixture" } else { "different_on_supplied_fixture" },
+        "left": left,
+        "right": right
+    }))
+}

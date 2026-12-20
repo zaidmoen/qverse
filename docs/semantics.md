@@ -120,3 +120,10 @@ type metadata even when no rows match. See
 [PostgreSQL character types](https://www.postgresql.org/docs/16/datatype-character.html).
 Text equality and explicit collation remain unsupported, including
 `text_column = NULL`; use `IS NULL` to test for NULL in this fragment.
+
+`compare-fixture` evaluates two supported queries against the same supplied
+bag and compares their output types and canonical row multisets. It reports
+`same_on_supplied_fixture` or `different_on_supplied_fixture`, alongside both
+results. The comparison covers only that one fixture; a match does not imply
+equivalence over other databases. It is offline and does not alter the
+PostgreSQL-backed `verify` command or its result states.

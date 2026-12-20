@@ -42,6 +42,13 @@ enum Command {
         #[arg(long)]
         fixture: PathBuf,
     },
+    /// Compare two supported SELECTs on the same supplied typed fixture.
+    CompareFixture {
+        left: PathBuf,
+        right: PathBuf,
+        #[arg(long)]
+        fixture: PathBuf,
+    },
     Verify {
         left: PathBuf,
         right: PathBuf,
@@ -83,6 +90,15 @@ fn run(cli: Cli) -> Result<u8> {
         println!("{}", typed_fixture::evaluate(sql, fixture)?);
         return Ok(0);
     }
+    if let Command::CompareFixture {
+        left,
+        right,
+        fixture,
+    } = &cli.command
+    {
+        println!("{}", typed_fixture::compare(left, right, fixture)?);
+        return Ok(0);
+    }
     ensure!(
         cli.disposable_db,
         "refusing to run without --disposable-db; never connect to production"
@@ -92,7 +108,7 @@ fn run(cli: Cli) -> Result<u8> {
         .as_deref()
         .context("set QVERSE_DSN or provide --dsn")?;
     match cli.command {
-        Command::Plan { .. } | Command::EvalFixture { .. } => {
+        Command::Plan { .. } | Command::EvalFixture { .. } | Command::CompareFixture { .. } => {
             unreachable!("offline command already handled")
         }
         Command::Verify {
