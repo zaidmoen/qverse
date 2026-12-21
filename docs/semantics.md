@@ -127,3 +127,11 @@ bag and compares their output types and canonical row multisets. It reports
 results. The comparison covers only that one fixture; a match does not imply
 equivalence over other databases. It is offline and does not alter the
 PostgreSQL-backed `verify` command or its result states.
+
+The offline paired comparison loads one validated fixture into memory and
+compares typed bags before serializing them. It observes multiplicity,
+column order and types, and exact projected values, but not row order or
+column labels. This mirrors the fragment's duplicate-preserving
+[`SELECT ALL` default](https://www.postgresql.org/docs/16/sql-select.html);
+it is not a comparison of every PostgreSQL result property or an
+equivalence proof.

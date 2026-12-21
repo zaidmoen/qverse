@@ -1,7 +1,7 @@
 use anyhow::{ensure, Context, Result};
 use qverse::{
     sql_lowering::lower,
-    typed_ir::{Row, Type, Value},
+    typed_ir::{Bag, Row, Type, Value},
 };
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
@@ -88,9 +88,14 @@ fn scalar(raw: Json, kind: Kind) -> Option<Value> {
     }
 }
 
-pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
-    let sql = String::from_utf8(read_file(sql_path, SQL_BYTES)?).context("SQL is not UTF-8")?;
-    let fixture: Fixture = serde_json::from_slice(&read_file(fixture_path, FIXTURE_BYTES)?)
+struct LoadedFixture {
+    table: String,
+    columns: Vec<Column>,
+    rows: Vec<Row>,
+}
+
+fn load_fixture(path: &Path) -> Result<LoadedFixture> {
+    let fixture: Fixture = serde_json::from_slice(&read_file(path, FIXTURE_BYTES)?)
         .context("invalid typed fixture JSON")?;
     ensure!(identifier(&fixture.table), "invalid table name");
     ensure!(
@@ -101,25 +106,22 @@ pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
         fixture.rows.len() <= MAX_ROWS,
         "fixture exceeds {MAX_ROWS} rows"
     );
-    let schema = fixture
-        .columns
-        .iter()
-        .map(|column| {
-            ensure!(identifier(&column.name), "invalid column name");
-            Ok((column.name.as_str(), column.ty.into()))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let plan = lower(&sql, &fixture.table, &schema)?;
     ensure!(
-        plan.output_types().len() <= MAX_COLUMNS,
-        "projection exceeds {MAX_COLUMNS} columns"
+        fixture
+            .columns
+            .iter()
+            .all(|column| identifier(&column.name)),
+        "invalid column name"
     );
     let rows = fixture
         .rows
         .into_iter()
         .enumerate()
         .map(|(i, row)| {
-            ensure!(row.len() == schema.len(), "fixture row {i}: wrong width");
+            ensure!(
+                row.len() == fixture.columns.len(),
+                "fixture row {i}: wrong width"
+            );
             row.into_iter()
                 .zip(&fixture.columns)
                 .enumerate()
@@ -130,7 +132,31 @@ pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
                 .collect::<Result<Row>>()
         })
         .collect::<Result<Vec<_>>>()?;
-    let bag = plan.evaluate(&rows)?;
+    Ok(LoadedFixture {
+        table: fixture.table,
+        columns: fixture.columns,
+        rows,
+    })
+}
+
+impl LoadedFixture {
+    fn evaluate(&self, sql_path: &Path) -> Result<Bag> {
+        let sql = String::from_utf8(read_file(sql_path, SQL_BYTES)?).context("SQL is not UTF-8")?;
+        let schema = self
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.ty.into()))
+            .collect::<Vec<_>>();
+        let plan = lower(&sql, &self.table, &schema)?;
+        ensure!(
+            plan.output_types().len() <= MAX_COLUMNS,
+            "projection exceeds {MAX_COLUMNS} columns"
+        );
+        plan.evaluate(&self.rows)
+    }
+}
+
+fn render_bag(bag: Bag) -> Json {
     let types = bag.types.into_iter().map(Kind::from).collect::<Vec<_>>();
     let rows: Vec<Vec<Json>> = bag
         .rows
@@ -146,17 +172,26 @@ pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
                 .collect()
         })
         .collect();
-    Ok(json!({"scope": "single_supplied_fixture", "types": types, "rows": rows}))
+    json!({"scope": "single_supplied_fixture", "types": types, "rows": rows})
+}
+
+pub(crate) fn evaluate(sql_path: &Path, fixture_path: &Path) -> Result<Json> {
+    Ok(render_bag(load_fixture(fixture_path)?.evaluate(sql_path)?))
 }
 
 pub(crate) fn compare(left_path: &Path, right_path: &Path, fixture_path: &Path) -> Result<Json> {
-    let left = evaluate(left_path, fixture_path)?;
-    let right = evaluate(right_path, fixture_path)?;
-    let same = left["types"] == right["types"] && left["rows"] == right["rows"];
+    // Load exactly once: both sides must see the same in-memory row bag,
+    // even when another process replaces the fixture path during comparison.
+    let fixture = load_fixture(fixture_path)?;
+    let left = fixture.evaluate(left_path).context("evaluate left query")?;
+    let right = fixture
+        .evaluate(right_path)
+        .context("evaluate right query")?;
+    let same = left == right;
     Ok(json!({
         "scope": "single_supplied_fixture_pair",
         "comparison": if same { "same_on_supplied_fixture" } else { "different_on_supplied_fixture" },
-        "left": left,
-        "right": right
+        "left": render_bag(left),
+        "right": render_bag(right)
     }))
 }

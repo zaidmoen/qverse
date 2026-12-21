@@ -118,6 +118,7 @@ Compare two supported queries on the same fixture with:
 cargo run --locked -- compare-fixture examples/typed-fixture/query.sql examples/typed-fixture/query.sql --fixture examples/typed-fixture/fixture.json
 ```
 
-The result reports whether the typed bags match on that one supplied fixture
-and includes both outputs. A match is fixture-specific evidence, not an
+The fixture is read and validated once. Both queries run on the same in-memory
+rows; the result compares projection types and exact row multiplicity and
+includes both outputs. Even two empty row bags can differ in column types. A match is fixture-specific evidence, not an
 equivalence claim; `verify` remains the separate bounded PostgreSQL search.
